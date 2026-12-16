@@ -1793,8 +1793,18 @@ def upload_all(job, path, audio_only, title):
             r = send_file_botapi(job, "sendAudio", path, caption, field="audio", mime="audio/mp4",
                                  extra={"title": (title or "audio")[:60]})
         else:
+            # width/height/duration обязательны: без них Telegram на файлах >10 МБ показывает
+            # квадратную заглушку (кривой aspect ratio в клиентах).
+            _w, _h = probe_dims(path)
+            _dur = int(probe_duration(path) or 0)
+            _extra = {"supports_streaming": "true"}
+            if _w > 0 and _h > 0:
+                _extra["width"] = _w
+                _extra["height"] = _h
+            if _dur > 0:
+                _extra["duration"] = _dur
             r = send_file_botapi(job, "sendVideo", path, caption, field="video", mime="video/mp4",
-                                 extra={"supports_streaming": "true"})
+                                 extra=_extra)
         if r.get("ok"):
             res_obj = r.get("result") or {}
             fld = "audio" if audio_only else "video"
