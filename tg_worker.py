@@ -1808,14 +1808,27 @@ def upload_all(job, path, audio_only, title):
         if r.get("ok"):
             res_obj = r.get("result") or {}
             fld = "audio" if audio_only else "video"
-            fid = (res_obj.get(fld) or {}).get("file_id") if isinstance(res_obj, dict) else None
+            vid = res_obj.get(fld) if isinstance(res_obj, dict) else None
+            fid = vid.get("file_id") if isinstance(vid, dict) else None
             if fid:
-                return {
+                info = {
                     "kind": "botapi",
                     "method": "sendAudio" if audio_only else "sendVideo",
                     "fileId": str(fid),
                     "audioOnly": bool(audio_only),
                 }
+                if not audio_only and isinstance(vid, dict):
+                    # Геометрия документа: сохраняем в кэш, чтобы переотправка по file_id
+                    # не превращала видео в квадратную заглушку.
+                    _vw = int(vid.get("width") or 0) or _w
+                    _vh = int(vid.get("height") or 0) or _h
+                    _vd = int(vid.get("duration") or 0) or _dur
+                    if _vw > 0 and _vh > 0:
+                        info["width"] = _vw
+                        info["height"] = _vh
+                    if _vd > 0:
+                        info["duration"] = _vd
+                return info
             return None
         log("Bot API upload failed, trying MTProto:", r.get("description"))
 
@@ -1867,8 +1880,19 @@ def send_cached_botapi(job, title, audio_only, cached):
         "parse_mode": "HTML",
     }
     if method == "sendVideo":
+        cw = int(cached.get("width") or 0)
+        ch = int(cached.get("height") or 0)
+        if cw <= 0 or ch <= 0:
+            # Старый кэш без геометрии: документ в Telegram мог быть загружен без width/height
+            # (квадратная заглушка в клиентах). False → воркер скачает и загрузит файл заново.
+            return False
         payload["video"] = file_id
         payload["supports_streaming"] = True
+        payload["width"] = cw
+        payload["height"] = ch
+        cd = int(cached.get("duration") or 0)
+        if cd > 0:
+            payload["duration"] = cd
     elif method == "sendAudio":
         payload["audio"] = file_id
         payload["title"] = (title or "audio")[:60]
